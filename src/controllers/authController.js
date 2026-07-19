@@ -3,7 +3,6 @@ import jwt from 'jsonwebtoken';
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import { findUserByEmail, createUser } from '../models/userModel.js';
-import { serializeUser } from '../utils/serializers.js';
 
 const generateToken = (user) =>
   jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, {
@@ -25,7 +24,7 @@ export const register = asyncHandler(async (req, res) => {
   res.status(201).json({
     success: true,
     message: 'User registered successfully',
-    data: { user: serializeUser(user), token },
+    data: { user, token },
   });
 });
 
@@ -48,6 +47,6 @@ export const login = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     message: 'Login successful',
-    data: { user: serializeUser(safeUser), token },
+    data: { user: safeUser, token },
   });
 });

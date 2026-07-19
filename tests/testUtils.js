@@ -1,5 +1,4 @@
 import pool from '../src/config/db.js';
-import { decryptId } from '../src/utils/idCipher.js';
 
 let counter = 0;
 
@@ -16,7 +15,7 @@ export const deleteUserByEmail = async (email) => {
 
 export const deleteTaskById = async (id) => {
   if (!id) return;
-  await pool.query('DELETE FROM tasks WHERE id = ?', [decryptId(id)]);
+  await pool.query('DELETE FROM tasks WHERE id = ?', [id]);
 };
 
 export const closePool = () => pool.end();
