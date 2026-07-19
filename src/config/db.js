@@ -18,3 +18,4 @@ const pool = mysql.createPool({
 });
 
 export default pool;
+//made changes in DB.
