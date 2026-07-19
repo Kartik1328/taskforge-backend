@@ -11,6 +11,9 @@ const pool = mysql.createPool({
   connectionLimit: 10,
   queueLimit: 0,
   dateStrings: true,
+  ssl: process.env.DB_HOST?.includes('aivencloud.com')
+    ? { rejectUnauthorized: false }
+    : undefined,
 });
 
 export default pool;
