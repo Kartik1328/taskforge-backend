@@ -7,17 +7,21 @@ REST API for TaskForge — a role-based task management app. Node.js/Express on 
 - **Runtime**: Node.js (ESM), Express 5
 - **Database**: MySQL (via `mysql2`), parameterized queries + JOINs, one stored procedure
 - **Auth**: JWT (`jsonwebtoken`) + bcrypt password hashing
+- **Real-time**: Socket.IO, JWT-authenticated, for live task updates
 - **Validation**: `express-validator`
 - **Logging**: Morgan
 - **Testing**: Jest + Supertest (integration tests against a real MySQL DB)
+- **Containerization**: Dockerfile
 
 ## Architecture
 
 ```
-server.js                 # entrypoint — boots the HTTP server
+server.js                 # entrypoint — boots the HTTP server + Socket.IO
 src/
   app.js                  # Express app: middleware + route mounting
-  config/db.js             # mysql2 connection pool
+  config/
+    db.js                  # mysql2 connection pool
+    socket.js               # Socket.IO server: JWT auth, per-user/admin rooms
   routes/                  # route -> controller wiring, per resource
   controllers/              # request/response handling, authorization checks
   models/                  # SQL queries (parameterized), one per table
@@ -28,8 +32,10 @@ src/
   utils/
     ApiError.js             # thrown to short-circuit into errorMiddleware
     asyncHandler.js          # wraps async route handlers, forwards rejections to next()
+    taskEvents.js            # emits task:* Socket.IO events to the right rooms
   sql/schema.sql            # table definitions + GetUserTasks stored procedure
 tests/                     # Jest + Supertest integration tests
+Dockerfile                 # container image for the API
 ```
 
 Every route mounted under `/api/tasks` and `/api/users` is gated by `protect` (valid JWT required); `/api/users` additionally requires the `admin` role via `authorize('admin')`. Task ownership (assignee or creator) is checked per-request in the controller, not just by role.
@@ -116,7 +122,7 @@ All endpoints are prefixed with `/api`. Endpoints marked 🔒 require an `Author
 
 | Method | Endpoint         | Description                                                            |
 |--------|--------------------|----------------------------------------------------------------------------|
-| GET    | `/tasks`             | List tasks. Non-admins see only tasks assigned to them. Query params: `status`, `priority`, `search`, `sortBy` (`priority` \| `dueDate`) |
+| GET    | `/tasks`             | List tasks (paginated). Non-admins see only tasks assigned to them. Query params: `status`, `priority`, `search`, `sortBy` (`priority` \| `dueDate`), `page`, `limit` |
 | POST   | `/tasks`             | Create a task. Non-admins can only create tasks assigned to themselves        |
 | GET    | `/tasks/:id`          | Get one task (must be the assignee, creator, or an admin)                       |
 | PUT    | `/tasks/:id`           | Update a task (must be the assignee, creator, or an admin). Only admins may reassign (`assigneeId`) |
@@ -130,10 +136,54 @@ A non-admin's default `GET /tasks` call (no `priority`/`search` filter, default 
 
 | Method | Endpoint    | Description                                  |
 |--------|---------------|--------------------------------------------------|
-| GET    | `/users`        | List all users (id, name, email, role, created_at) — used to populate the assignee dropdown |
+| GET    | `/users`        | List users (id, name, email, role, created_at) — used to populate the assignee dropdown. Paginated |
 
 ### Health
 
 | Method | Endpoint    | Description        |
 |--------|---------------|-----------------------|
 | GET    | `/health`       | Liveness check `{ status: "ok" }` |
+
+### Pagination
+
+`GET /tasks` and `GET /users` accept `page` (default `1`) and `limit` (default `10`, capped at `100`) query params. Both return a `pagination` object alongside `data`:
+
+```json
+{
+  "success": true,
+  "message": "Tasks fetched successfully",
+  "data": [ /* up to `limit` items */ ],
+  "pagination": { "page": 1, "limit": 10, "total": 37, "totalPages": 4 }
+}
+```
+
+## Real-time Updates (Socket.IO)
+
+The server emits task events over Socket.IO so open dashboards stay in sync without polling. Connect with the same JWT used for the REST API:
+
+```js
+import { io } from 'socket.io-client';
+
+const socket = io('http://localhost:5000', { auth: { token: jwtToken } });
+
+socket.on('task:created', (task) => { /* add to the board */ });
+socket.on('task:updated', (task) => { /* patch in place (e.g. reassignment, status change) */ });
+socket.on('task:deleted', (task) => { /* remove by task.id */ });
+```
+
+The handshake is authenticated the same way `protect` authenticates REST requests — a missing or invalid token rejects the connection with `connect_error`. On connect, a socket auto-joins:
+- `user:<id>` — always, so a user gets events for tasks they're the assignee or creator of
+- `role:admin` — if their JWT role is `admin`, so admins see every task event
+
+No client-side subscription/room logic is needed — the server decides who receives which event based on the same assignee/creator/admin rules the REST endpoints already enforce. On reassignment, the previous assignee also gets the `task:updated` event (so it can be removed from their board).
+
+## Docker
+
+A `Dockerfile` is included for building the API image (Node 20, production deps only). It expects a reachable MySQL instance and the same environment variables listed above, supplied at run time:
+
+```bash
+docker build -t taskforge-backend .
+docker run -p 5000:5000 --env-file .env taskforge-backend
+```
+
+If `DB_HOST` in `.env` is `localhost`, point it at your MySQL host reachable from inside the container instead (e.g. `host.docker.internal` on Docker Desktop) — `localhost` inside the container refers to the container itself, not your host machine.

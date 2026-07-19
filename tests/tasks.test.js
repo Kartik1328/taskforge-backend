@@ -76,6 +76,27 @@ describe('Task API', () => {
     expect(res.body.data.some((t) => t.id === createdTaskIds[1])).toBe(true);
   });
 
+  it('paginates the stored-procedure-backed task list', async () => {
+    const res = await request(app)
+      .get('/api/tasks?page=1&limit=1')
+      .set('Authorization', `Bearer ${userToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.pagination).toEqual({ page: 1, limit: 1, total: 2, totalPages: 2 });
+  });
+
+  it('paginates the dynamic-query task list (search filter bypasses the stored procedure)', async () => {
+    const res = await request(app)
+      .get('/api/tasks?search=task&page=1&limit=1')
+      .set('Authorization', `Bearer ${userToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.pagination.total).toBeGreaterThanOrEqual(2);
+    expect(res.body.pagination.totalPages).toBeGreaterThanOrEqual(2);
+  });
+
   it('forbids a non-owner, non-admin from updating a task', async () => {
     const res = await request(app)
       .put(`/api/tasks/${createdTaskIds[0]}`)

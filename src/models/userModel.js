@@ -21,9 +21,13 @@ export const createUser = async ({ name, email, hashedPassword, role = 'user' })
   return { id: result.insertId, name, email, role };
 };
 
-export const getAllUsers = async () => {
+export const getAllUsers = async ({ page = 1, limit = 10 } = {}) => {
+  const offset = (page - 1) * limit;
+
+  const [[{ total }]] = await pool.query('SELECT COUNT(*) AS total FROM users');
   const [rows] = await pool.query(
-    'SELECT id, name, email, role, created_at FROM users ORDER BY name ASC'
+    'SELECT id, name, email, role, created_at FROM users ORDER BY name ASC LIMIT ? OFFSET ?',
+    [limit, offset]
   );
-  return rows;
+  return { users: rows, total };
 };

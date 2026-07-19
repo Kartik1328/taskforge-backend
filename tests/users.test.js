@@ -41,7 +41,11 @@ describe('Users API', () => {
   });
 
   it('lets an admin list users, excluding password hashes', async () => {
-    const res = await request(app).get('/api/users').set('Authorization', `Bearer ${adminToken}`);
+    // Request a large enough page to be sure our freshly-created user is included,
+    // regardless of where it falls in the alphabetical (name ASC) ordering.
+    const res = await request(app)
+      .get('/api/users?limit=100')
+      .set('Authorization', `Bearer ${adminToken}`);
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
@@ -49,5 +53,17 @@ describe('Users API', () => {
     expect(Array.isArray(res.body.data)).toBe(true);
     expect(res.body.data.some((u) => u.email === adminEmail)).toBe(true);
     res.body.data.forEach((u) => expect(u).not.toHaveProperty('password'));
+  });
+
+  it('paginates the user list', async () => {
+    const res = await request(app)
+      .get('/api/users?page=1&limit=1')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.pagination).toMatchObject({ page: 1, limit: 1 });
+    expect(res.body.pagination.total).toBeGreaterThanOrEqual(2);
+    expect(res.body.pagination.totalPages).toBeGreaterThanOrEqual(2);
   });
 });

@@ -1,6 +1,7 @@
 import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import * as TaskModel from '../models/taskModel.js';
+import { emitTaskEvent } from '../utils/taskEvents.js';
 
 export const createTask = asyncHandler(async (req, res) => {
   const { title, description, status, priority, assigneeId, dueDate } = req.body;
@@ -19,6 +20,7 @@ export const createTask = asyncHandler(async (req, res) => {
     createdBy: req.user.id,
   });
 
+  emitTaskEvent('task:created', task);
   res.status(201).json({ success: true, message: 'Task created successfully', data: task });
 });
 
@@ -26,19 +28,25 @@ export const getTasks = asyncHandler(async (req, res) => {
   const { status, priority, search, sortBy } = req.query;
   const isAdmin = req.user.role === 'admin';
 
-  const tasks = await TaskModel.getTasks({
+  const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 100);
+
+  const { tasks, total } = await TaskModel.getTasks({
     userId: req.user.id,
     isAdmin,
     status,
     priority,
     search,
     sortBy,
+    page,
+    limit,
   });
 
   res.status(200).json({
     success: true,
     message: tasks.length ? 'Tasks fetched successfully' : 'No tasks found',
     data: tasks,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 0 },
   });
 });
 
@@ -78,6 +86,8 @@ export const updateTask = asyncHandler(async (req, res) => {
   }
 
   const updated = await TaskModel.updateTask(req.params.id, updates);
+  const reassigned = updates.assignee_id !== undefined && updates.assignee_id !== task.assignee_id;
+  emitTaskEvent('task:updated', updated, reassigned ? [task.assignee_id] : []);
   res.status(200).json({ success: true, message: 'Task updated successfully', data: updated });
 });
 
@@ -91,5 +101,6 @@ export const deleteTask = asyncHandler(async (req, res) => {
   }
 
   await TaskModel.deleteTask(req.params.id);
+  emitTaskEvent('task:deleted', task);
   res.status(200).json({ success: true, message: 'Task deleted successfully', data: null });
 });

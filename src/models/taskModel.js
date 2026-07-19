@@ -29,11 +29,16 @@ export const getUserTasksViaProcedure = async (userId, status) => {
 };
 
 // Builds filters dynamically but SAFELY — every value stays a placeholder param, never concatenated
-export const getTasks = async ({ userId, isAdmin, status, priority, search, sortBy }) => {
+export const getTasks = async ({ userId, isAdmin, status, priority, search, sortBy, page = 1, limit = 10 }) => {
+  const offset = (page - 1) * limit;
+
   // Non-admins viewing their own tasks with no priority/search override is exactly what
   // the stored procedure covers, so delegate to it instead of building a dynamic query.
+  // The procedure has no LIMIT/OFFSET params, so pagination is applied in-process — fine
+  // at this dataset size, and keeps the procedure's own fixed ordering intact.
   if (!isAdmin && !priority && !search && (!sortBy || sortBy === 'priority')) {
-    return getUserTasksViaProcedure(userId, status);
+    const all = await getUserTasksViaProcedure(userId, status);
+    return { tasks: all.slice(offset, offset + limit), total: all.length };
   }
 
   const conditions = [];
@@ -64,15 +69,21 @@ export const getTasks = async ({ userId, isAdmin, status, priority, search, sort
   };
   const orderClause = sortMap[sortBy] || 't.created_at DESC';
 
+  const [[{ total }]] = await pool.query(
+    `SELECT COUNT(*) AS total FROM tasks t ${whereClause}`,
+    params
+  );
+
   const [rows] = await pool.query(
     `SELECT t.*, u.name AS assignee_name
      FROM tasks t
      LEFT JOIN users u ON t.assignee_id = u.id
      ${whereClause}
-     ORDER BY ${orderClause}`,
-    params
+     ORDER BY ${orderClause}
+     LIMIT ? OFFSET ?`,
+    [...params, limit, offset]
   );
-  return rows;
+  return { tasks: rows, total };
 };
 
 export const updateTask = async (id, fields) => {
