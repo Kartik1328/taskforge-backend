@@ -99,11 +99,20 @@ The API is available at `http://localhost:<PORT>/api`. `GET /api/health` returns
 
 ### Test
 
-Tests run as integration tests against a real MySQL database (the one configured in `.env`) — each suite registers its own users/tasks through the API and cleans them up in `afterAll`.
+Jest + Supertest, run as integration tests against a real MySQL database (the one configured in `.env`) — each suite registers its own users/tasks through the API and cleans them up in `afterAll`.
 
 ```bash
 npm test
 ```
+
+21 tests across 4 suites:
+
+| Suite | Covers |
+|---|---|
+| `tests/auth.test.js` | Register + return token; duplicate email rejected (409); login with correct/wrong credentials; validation failure on register (400) |
+| `tests/tasks.test.js` | Create requires auth (401); non-admin create is force-assigned to self; admin can assign to others; non-admin `GET /tasks` is scoped to their own tasks (via the `GetUserTasks` stored procedure); pagination on both the stored-procedure and dynamic-query paths; non-owner update forbidden (403); delete + confirm 404 on re-fetch |
+| `tests/users.test.js` | List requires auth (401); non-admin forbidden (403); admin can list, passwords excluded; pagination |
+| `tests/sockets.test.js` | Socket connection rejected without a valid JWT; `task:created`/`task:updated`/`task:deleted` are emitted to the acting user |
 
 ## API Reference
 
