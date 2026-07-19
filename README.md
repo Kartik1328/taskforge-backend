@@ -77,6 +77,7 @@ cp .env.example .env   # then fill in the values below
 | `DB_NAME`         | MySQL database name                                | `taskforge`                 |
 | `JWT_SECRET`      | Secret used to sign JWTs                           | a long random string        |
 | `JWT_EXPIRES_IN`  | JWT lifetime                                       | `7d`                        |
+| `ID_ENCRYPTION_KEY` | Secret used to encrypt database ids in API responses (see [ID Encryption](#id-encryption)) | a long random string |
 | `CLIENT_URL`      | Allowed CORS origin (the frontend's URL)           | `http://localhost:5173`     |
 
 ### Database
@@ -113,6 +114,22 @@ npm test
 | `tests/tasks.test.js` | Create requires auth (401); non-admin create is force-assigned to self; admin can assign to others; non-admin `GET /tasks` is scoped to their own tasks (via the `GetUserTasks` stored procedure); pagination on both the stored-procedure and dynamic-query paths; non-owner update forbidden (403); delete + confirm 404 on re-fetch |
 | `tests/users.test.js` | List requires auth (401); non-admin forbidden (403); admin can list, passwords excluded; pagination |
 | `tests/sockets.test.js` | Socket connection rejected without a valid JWT; `task:created`/`task:updated`/`task:deleted` are emitted to the acting user |
+
+## ID Encryption
+
+Database primary keys (`tasks.id`, `users.id`, and the `assignee_id`/`created_by` fields on a task) are auto-incrementing integers. Returning those raw values in API responses leaks information a client has no business knowing:
+
+- **Enumeration / IDOR**: sequential ids invite a client to just increment a number (`/tasks/12`, `/tasks/13`, ...) and probe for other users' tasks, relying on authorization checks alone to hold the line.
+- **Business metadata leakage**: a raw id reveals roughly how many tasks or users exist and the order they were created in.
+
+So every id that leaves the server in a response is encrypted into an opaque token, and every id a client sends back in is decrypted before it touches a query:
+
+- **Where it's applied on the way out**: `task.id`, `task.assignee_id`, `task.created_by` on every task response (`GET /tasks`, `GET /tasks/:id`, `POST /tasks`, `PUT /tasks/:id`), `user.id` on every user response (`GET /users`, register, login), and the `task:created`/`task:updated`/`task:deleted` Socket.IO event payloads (which mirror the REST shape).
+- **Where it's decrypted on the way in**: the `:id` route param on `GET|PUT|DELETE /tasks/:id` (via a `router.param('id', ...)` hook in `taskRoutes.js`), and the `assigneeId` body field on `POST /tasks` / `PUT /tasks/:id`.
+- **Implementation** (`src/utils/idCipher.js`): AES-256-CBC, encrypt-then-MAC (an HMAC-SHA256 tag over the ciphertext guards against tampering), with a **deterministic, HMAC-derived IV** rather than a random one — so the same database id always encrypts to the same token. That matters because clients treat the encrypted id as *the* id: it needs to stay stable across requests (bookmarkable URLs, list/detail responses referring to the same task, client-side caching/deduping), not just be reversible. A malformed, tampered, or foreign token fails decryption and returns `400 Invalid id` rather than reaching the database.
+- **Not covered**: the numeric `id` inside a signed JWT (used internally for Socket.IO room routing and `req.user`) is left as-is — a JWT is already opaque to anyone without the secret, and decoding it only reveals a user's own id, not another resource's.
+
+This only requires the `ID_ENCRYPTION_KEY` env var (32-byte key material is derived from it via SHA-256); no database schema change was needed.
 
 ## API Reference
 

@@ -2,13 +2,15 @@ import asyncHandler from '../utils/asyncHandler.js';
 import ApiError from '../utils/ApiError.js';
 import * as TaskModel from '../models/taskModel.js';
 import { emitTaskEvent } from '../utils/taskEvents.js';
+import { decryptId } from '../utils/idCipher.js';
+import { serializeTask, serializeTasks } from '../utils/serializers.js';
 
 export const createTask = asyncHandler(async (req, res) => {
   const { title, description, status, priority, assigneeId, dueDate } = req.body;
   const isAdmin = req.user.role === 'admin';
 
   // Non-admins can only create tasks assigned to themselves
-  const finalAssigneeId = isAdmin ? (assigneeId || req.user.id) : req.user.id;
+  const finalAssigneeId = isAdmin ? (assigneeId ? decryptId(assigneeId) : req.user.id) : req.user.id;
 
   const task = await TaskModel.createTask({
     title,
@@ -21,7 +23,7 @@ export const createTask = asyncHandler(async (req, res) => {
   });
 
   emitTaskEvent('task:created', task);
-  res.status(201).json({ success: true, message: 'Task created successfully', data: task });
+  res.status(201).json({ success: true, message: 'Task created successfully', data: serializeTask(task) });
 });
 
 export const getTasks = asyncHandler(async (req, res) => {
@@ -45,7 +47,7 @@ export const getTasks = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     message: tasks.length ? 'Tasks fetched successfully' : 'No tasks found',
-    data: tasks,
+    data: serializeTasks(tasks),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 0 },
   });
 });
@@ -59,7 +61,7 @@ export const getTask = asyncHandler(async (req, res) => {
     throw new ApiError(403, 'Not authorized to view this task');
   }
 
-  res.status(200).json({ success: true, message: 'Task fetched successfully', data: task });
+  res.status(200).json({ success: true, message: 'Task fetched successfully', data: serializeTask(task) });
 });
 
 export const updateTask = asyncHandler(async (req, res) => {
@@ -77,7 +79,7 @@ export const updateTask = asyncHandler(async (req, res) => {
     if (req.user.role !== 'admin') {
       throw new ApiError(403, 'Only admins can reassign tasks');
     }
-    updates.assignee_id = updates.assigneeId;
+    updates.assignee_id = decryptId(updates.assigneeId);
     delete updates.assigneeId;
   }
   if (updates.dueDate !== undefined) {
@@ -88,7 +90,7 @@ export const updateTask = asyncHandler(async (req, res) => {
   const updated = await TaskModel.updateTask(req.params.id, updates);
   const reassigned = updates.assignee_id !== undefined && updates.assignee_id !== task.assignee_id;
   emitTaskEvent('task:updated', updated, reassigned ? [task.assignee_id] : []);
-  res.status(200).json({ success: true, message: 'Task updated successfully', data: updated });
+  res.status(200).json({ success: true, message: 'Task updated successfully', data: serializeTask(updated) });
 });
 
 export const deleteTask = asyncHandler(async (req, res) => {
